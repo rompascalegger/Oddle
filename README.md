@@ -24,6 +24,17 @@ Nach Änderungen die Versionsnummer `?v=` in `index.html` (und in `js/app.js` be
 4. **Auflösung:** Punkte, Abweichung (Prozentpunkte und Faktor in den Odds), exakter Bruch, aufklappbarer Rechenweg. Volltreffer lösen Konfetti und einen Bullseye-Sound aus.
 5. **Weiter:** Nach Frage 5 kommen Tagesergebnis, Emoji-Zeile zum Teilen, Rang und Countdown bis Mitternacht.
 
+## Archiv-Kalender 📅
+
+Über das Kalender-Symbol oben (oder «Ältere Tage spielen» im Tagesergebnis) öffnet sich ein Monatskalender ab Oddle #1. Jeder vergangene Tag lässt sich mit genau seinen damaligen fünf Fragen nachspielen.
+
+- **Gespielte Tage** (grün) zeigen die Punktzahl und öffnen das damalige Tagesergebnis.
+- **Offene Tage** zeigen das Wochenthema und starten eine **Übungsrunde**. Die Punkte erscheinen im Kalender, zählen aber nicht für Rang, Streak, Abzeichen und Statistik. Der Hinweis-Joker ist pro Übungsrunde wieder frei.
+- **Geübte Tage** lassen sich mit «Neu üben» neu starten.
+- **🎲 Zufallstag** wählt einen noch offenen Tag.
+
+Übungsrunden liegen getrennt im Spielstand (`arch` statt `days` in `oddle:v1`).
+
 ## Wertung
 
 | | |
@@ -93,7 +104,7 @@ Eine Simulation ist ein JavaScript-Funktionsrumpf, der pro Versuch `true` oder `
 ```
 index.html            Gerüst
 css/style.css         Gestaltung
-js/app.js             Spiel: Tagesplan, Regler, Wertung, Histogramm, Teilen, Statistik
+js/app.js             Spiel: Tagesplan, Regler, Wertung, Histogramm, Teilen, Statistik, Archiv-Kalender
 js/sim.js             Simulationskern (Worker, Hauptthread, Prüfseite)
 js/sim-worker.js      Web Worker
 js/questions.js       erzeugter Fragenkatalog
@@ -104,6 +115,5 @@ tools/check.html      Simulation gegen exakte Lösung
 ## Roadmap
 
 - Kalibrierungsdiagramm («Du überschätzt seltene Ereignisse») und Sammelalbum der Paradoxe
-- Archiv vergangener Tage zum Üben (ohne Wertung)
 - Fragenpool auf 400+ ausbauen, Generator für Varianten (andere Würfelzahl, Gruppengrösse)
 - Schulmodus: Lehrkräfte teilen einen Link mit eigener Fragenliste

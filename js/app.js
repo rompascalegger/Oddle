@@ -115,7 +115,8 @@
 
   // ------------------------------------------------------------ Spielstand
   function defaults() {
-    return { v: 1, days: {}, settings: { sound: true, vibe: true, expert: false }, seenHelp: false };
+    // days = gewertete Tagesrunden, arch = Übungsrunden aus dem Archiv (zählen nicht für Rang, Streak, Statistik)
+    return { v: 1, days: {}, arch: {}, settings: { sound: true, vibe: true, expert: false }, seenHelp: false };
   }
   function load() {
     try {
@@ -129,19 +130,28 @@
   function save() { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) { /* privat-Modus */ } }
 
   let activeKey = null;     // laufender Tag bleibt aktiv, auch wenn um Mitternacht gespielt wird
+  let view = null;          // { key, practice } = Archivtag statt der heutigen Runde
+  const validDay = (d) => d && d.ids && d.ids.length === PER_DAY && d.ids.every((id) => BY_ID[id]);
   function ctx() {
-    let p = todayParts();
-    if (activeKey && S.days[activeKey] && S.days[activeKey].started && !S.days[activeKey].done) {
-      p = activeKey.split('-').map(Number);
+    let p, practice = false;
+    if (view) {
+      p = view.key.split('-').map(Number);
+      practice = view.practice;
+    } else {
+      p = todayParts();
+      if (activeKey && S.days[activeKey] && S.days[activeKey].started && !S.days[activeKey].done) {
+        p = activeKey.split('-').map(Number);
+      }
     }
     const key = keyOf(p);
     const idx = Math.max(0, dayIndex(p));
-    let day = S.days[key];
-    if (!day || !day.ids || day.ids.length !== PER_DAY || day.ids.some((id) => !BY_ID[id])) {
+    const store = practice ? S.arch : S.days;
+    let day = store[key];
+    if (!validDay(day)) {
       day = { n: idx + 1, ids: daySet(idx).slice(), answers: [], cur: 0, joker: -1, started: false, done: false };
-      S.days[key] = day;
+      store[key] = day;
     }
-    return { key, p, idx, day, theme: THEMES[weekday(p)] };
+    return { key, p, idx, day, theme: THEMES[weekday(p)], practice, archive: !!view };
   }
 
   // ------------------------------------------------------------ Wertung
@@ -352,15 +362,122 @@
   let animToken = 0;
   let countdownTimer = null;
 
+  let screen = 'game';      // 'game' oder 'cal'
+
   function render() {
     clearInterval(countdownTimer);
     animToken++;
+    if (screen === 'cal') { view = null; renderStrip(ctx()); return renderCalendar(); }
     const c = ctx();
     renderStrip(c);
     if (c.day.done) return renderSummary(c);
     if (!c.day.started) return renderIntro(c);
-    activeKey = c.key;
+    if (!c.archive) activeKey = c.key;
     renderQuestion(c);
+  }
+
+  function goHome() { screen = 'game'; view = null; draftFor = null; render(); window.scrollTo({ top: 0 }); }
+  function openCalendar() {
+    // Vom Archivtag aus zurück in dessen Monat, sonst in den aktuellen
+    calMonth = view ? view.key.split('-').map(Number).slice(0, 2) : null;
+    screen = 'cal';
+    render();
+    window.scrollTo({ top: 0 });
+  }
+  function openDay(key) {
+    const todayKey = keyOf(todayParts());
+    screen = 'game';
+    draftFor = null;
+    if (key === todayKey || key === activeKey) view = null;
+    else view = { key, practice: !(S.days[key] && S.days[key].done) };
+    render();
+    window.scrollTo({ top: 0 });
+  }
+
+  // ------------------------------------------------------------ Kalender / Archiv
+  const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  let calMonth = null;      // [Jahr, Monat]
+
+  function dayState(key, isToday) {
+    const norm = S.days[key], prac = S.arch[key];
+    if (norm && norm.done) return { cls: 'played', label: dayTotal(norm), title: `gespielt: ${dayTotal(norm)} Punkte` };
+    if (isToday) return { cls: 'today', label: norm && norm.started ? '…' : 'heute', title: 'heutige Runde' };
+    if (prac && prac.done) return { cls: 'practiced', label: dayTotal(prac), title: `geübt: ${dayTotal(prac)} Punkte (ohne Wertung)` };
+    if (prac && prac.started) return { cls: 'open started', label: `${prac.answers.filter(Boolean).length}/5`, title: 'Übung angefangen' };
+    return { cls: 'open', label: '', title: 'noch nicht gespielt' };
+  }
+
+  function renderCalendar() {
+    const today = todayParts();
+    const todayKey = keyOf(today);
+    if (!calMonth) calMonth = [today[0], today[1]];
+    const [y, m] = calMonth;
+    const minM = LAUNCH[0] * 12 + LAUNCH[1] - 1;
+    const maxM = today[0] * 12 + today[1] - 1;
+    const curM = y * 12 + m - 1;
+    const daysIn = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const lead = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7;   // Woche beginnt am Montag
+
+    let cells = '<span class="cal-blank"></span>'.repeat(lead);
+    for (let d = 1; d <= daysIn; d++) {
+      const p = [y, m, d];
+      const key = keyOf(p);
+      const idx = dayIndex(p);
+      const th = THEMES[weekday(p)];
+      if (idx < 0 || utc(p) > utc(today)) {
+        cells += `<span class="cal-day off" aria-hidden="true"><span class="d">${d}</span></span>`;
+        continue;
+      }
+      const st = dayState(key, key === todayKey);
+      const label = st.label === '' ? `<span class="ic">${th.ic[0]}</span>` : st.label;
+      cells += `<button class="cal-day ${st.cls}" data-key="${key}"
+        title="Oddle #${idx + 1} · ${th.name} · ${st.title}" aria-label="${d}. ${MONTHS[m - 1]}, Oddle #${idx + 1}, ${st.title}">
+        <span class="d">${d}</span><span class="s">${label}</span></button>`;
+    }
+
+    // Übersicht über alle Tage seit dem Start
+    let total = 0, played = 0, practiced = 0;
+    const open = [];
+    for (let i = 0; i <= dayIndex(today); i++) {
+      const key = keyOf(partsOfUtc(utc(LAUNCH) + i * 864e5));
+      total++;
+      if (S.days[key] && S.days[key].done) played++;
+      else if (S.arch[key] && S.arch[key].done) practiced++;
+      else if (key !== todayKey) open.push(key);
+    }
+
+    app.innerHTML = `
+      <section class="card cal">
+        <div class="cal-head">
+          <button class="icon-btn" id="cal-prev" aria-label="Vorheriger Monat" ${curM <= minM ? 'disabled' : ''}>◀</button>
+          <h2 class="title">${MONTHS[m - 1]} ${y}</h2>
+          <button class="icon-btn" id="cal-next" aria-label="Nächster Monat" ${curM >= maxM ? 'disabled' : ''}>▶</button>
+        </div>
+        <p class="cal-sub">Vergangene Tage nachspielen. Archivrunden sind Übung: Sie zählen nicht für Rang, Streak und Statistik.</p>
+        <div class="cal-grid" role="grid">
+          ${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((w) => `<span class="cal-wd">${w}</span>`).join('')}
+          ${cells}
+        </div>
+        <div class="cal-legend">
+          <span><i class="lg-played"></i>gespielt</span>
+          <span><i class="lg-practiced"></i>geübt</span>
+          <span><i class="lg-today"></i>heute</span>
+          <span><i class="lg-open"></i>offen</span>
+        </div>
+        <p class="cal-count">${total} ${total === 1 ? 'Tag' : 'Tage'} seit dem Start · ${played} gespielt · ${practiced} geübt · ${open.length} offen</p>
+        <div class="share-row">
+          <button class="btn ghost" id="cal-rand" ${open.length ? '' : 'disabled'}>🎲 Zufallstag</button>
+          <button class="btn" id="cal-today">Heute</button>
+        </div>
+      </section>`;
+
+    $('#cal-prev').onclick = () => { calMonth = m === 1 ? [y - 1, 12] : [y, m - 1]; Sound.click(); renderCalendar(); };
+    $('#cal-next').onclick = () => { calMonth = m === 12 ? [y + 1, 1] : [y, m + 1]; Sound.click(); renderCalendar(); };
+    $('#cal-today').onclick = () => { Sound.click(); goHome(); };
+    $('#cal-rand').onclick = () => { Sound.click(); openDay(open[Math.floor(Math.random() * open.length)]); };
+    app.querySelectorAll('.cal-day[data-key]').forEach((b) => {
+      b.onclick = () => { Sound.click(); openDay(b.dataset.key); };
+    });
   }
 
   function streakInfo() {
@@ -387,20 +504,26 @@
   function renderStrip(c) {
     const st = streakInfo();
     const [, m, d] = c.p;
-    $('#strip').innerHTML =
-      `<span><b>Oddle #${c.day.n}</b> · ${WEEKDAYS[weekday(c.p)]}, ${d}.${m}.</span>` +
+    const left = screen === 'cal'
+      ? '<span><b>📅 Archiv</b> · alle Tage seit Oddle #1</span>'
+      : `<span>${c.archive ? `<button class="back" id="strip-cal" aria-label="Zurück zum Kalender">◀ Kalender</button> ` : ''}<b>Oddle #${c.day.n}</b> · ${c.archive ? '' : WEEKDAYS[weekday(c.p)] + ', '}${d}.${m}.${c.practice ? ' <span class="chip practice">Übung</span>' : ''}</span>`;
+    $('#strip').innerHTML = left +
       `<span class="flame${st.cur ? '' : ' off'}" title="Tage in Folge">🔥 ${st.cur}</span>`;
+    const back = $('#strip-cal');
+    if (back) back.onclick = () => { Sound.click(); openCalendar(); };
   }
 
   function renderIntro(c) {
     const th = c.theme;
+    const [y, m, d] = c.p;
     app.innerHTML = `
       <section class="card intro">
-        <div class="kicker">Fünf Zufallsfragen, für alle dieselben</div>
+        <div class="kicker">${c.archive ? `Archiv · ${WEEKDAYS[weekday(c.p)]}, ${d}. ${MONTHS[m - 1]} ${y}` : 'Fünf Zufallsfragen, für alle dieselben'}</div>
         <div class="icons">${th.ic.map((x) => `<span>${x}</span>`).join('')}</div>
-        <div class="theme">Heute: ${th.name}</div>
-        <p class="theme-sub">${th.sub}</p>
-        <button class="btn block" id="go">Los geht's</button>
+        <div class="theme">${c.archive ? `Oddle #${c.day.n}: ${th.name}` : `Heute: ${th.name}`}</div>
+        <p class="theme-sub">${c.archive ? 'Übungsrunde ohne Wertung: Die Punkte zählen nicht für Rang, Streak und Statistik. Der Hinweis-Joker ist wieder frei.' : th.sub}</p>
+        <button class="btn block" id="go">${c.archive ? 'Übung starten' : "Los geht's"}</button>
+        ${c.archive ? '<button class="btn ghost block gap" id="intro-cal">◀ Zurück zum Kalender</button>' : ''}
         <ul class="rules">
           <li><span class="n">1</span><span><b>Schätzen:</b> Schieb den Regler auf deine Schätzung. Unter 5 % und über 95 % geht er in Zehntelschritten.</span></li>
           <li><span class="n">2</span><span><b>Einloggen:</b> 10 000 simulierte Versuche regnen ins Histogramm, dann rastet der exakte Wert ein.</span></li>
@@ -410,10 +533,11 @@
     $('#go').onclick = () => {
       Sound.click();
       c.day.started = true;
-      activeKey = c.key;
+      if (!c.archive) activeKey = c.key;
       save();
       render();
     };
+    if (c.archive) $('#intro-cal').onclick = () => { Sound.click(); openCalendar(); };
   }
 
   function progressHTML(day) {
@@ -732,7 +856,7 @@
       <div class="result">
         <div class="pts">
           <div class="num" style="color:${TIER_COLOR[tr]}">+${ans.pts}</div>
-          <div class="lbl">Punkte${ans.hit || ans.joker ? ` (Grundwert ${ans.base})` : ''}</div>
+          <div class="lbl">${c.practice ? 'Übungspunkte' : 'Punkte'}${ans.hit || ans.joker ? ` (Grundwert ${ans.base})` : ''}</div>
           <div class="tags">
             ${ans.hit ? `<span class="chip bull">🎯 Volltreffer +${BONUS}</span>` : ''}
             ${ans.joker ? `<span class="chip">💡 Hinweis −${JOKER_COST}</span>` : ''}
@@ -760,7 +884,7 @@
     next.onclick = () => {
       Sound.click();
       day.cur++;
-      if (day.cur >= PER_DAY) { day.done = true; day.total = dayTotal(day); activeKey = null; }
+      if (day.cur >= PER_DAY) { day.done = true; day.total = dayTotal(day); if (!c.archive) activeKey = null; }
       save();
       render();
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -791,8 +915,8 @@
     const { day } = c;
     const em = day.answers.map((a) => EMOJI[tier(a)]).join('');
     const st = streakInfo();
-    return `Oddle #${day.n} ${em} ${dayTotal(day)}/${PER_DAY * 100}${day.joker >= 0 ? ' 💡' : ''}\n` +
-      `${c.theme.name}${st.cur > 1 ? ` · 🔥${st.cur}` : ''}\n` +
+    return `Oddle #${day.n}${c.practice ? ' (Archiv)' : ''} ${em} ${dayTotal(day)}/${PER_DAY * 100}${day.joker >= 0 ? ' 💡' : ''}\n` +
+      `${c.theme.name}${!c.archive && st.cur > 1 ? ` · 🔥${st.cur}` : ''}\n` +
       'oddle.dicele.io';
   }
 
@@ -805,10 +929,14 @@
         <div class="no">Oddle #${day.n} · ${c.theme.name}</div>
         <div class="total">${total}<small>/${PER_DAY * 100}</small></div>
         <div class="emojis">${day.answers.map((a) => EMOJI[tier(a)]).join('')}</div>
-        <div class="rank">Rang <b>${s.rank.name}</b> · ${thin(s.points)} Punkte gesamt</div>
+        <div class="rank">${c.practice
+          ? 'Übungsrunde aus dem Archiv · zählt nicht für Rang und Streak'
+          : `Rang <b>${s.rank.name}</b> · ${thin(s.points)} Punkte gesamt`}</div>
         <div class="share-row">
           <button class="btn" id="share">Teilen</button>
-          <button class="btn ghost" id="sumstats">Statistik</button>
+          ${c.practice
+            ? '<button class="btn ghost" id="again">Neu üben</button>'
+            : '<button class="btn ghost" id="sumstats">Statistik</button>'}
         </div>
         <ul class="qlist">
           ${day.answers.map((a, i) => {
@@ -820,10 +948,26 @@
             </li>`;
           }).join('')}
         </ul>
-        <div class="next">Neue Fragen in<b id="countdown">--:--:--</b></div>
+        ${c.archive ? '' : '<div class="next">Neue Fragen in<b id="countdown">--:--:--</b></div>'}
+        <div class="share-row gap">
+          <button class="btn ghost" id="sumcal">📅 ${c.archive ? 'Zurück zum Kalender' : 'Ältere Tage spielen'}</button>
+          ${c.archive ? '<button class="btn ghost" id="sumtoday">Heute</button>' : ''}
+        </div>
       </section>`;
     $('#share').onclick = () => share(shareText(c));
-    $('#sumstats').onclick = openStats;
+    if (c.practice) {
+      $('#again').onclick = () => {
+        Sound.click();
+        delete S.arch[c.key];
+        draftFor = null;
+        save();
+        render();
+      };
+    } else {
+      $('#sumstats').onclick = openStats;
+    }
+    $('#sumcal').onclick = () => { Sound.click(); openCalendar(); };
+    if (c.archive) $('#sumtoday').onclick = () => { Sound.click(); goHome(); };
     app.querySelectorAll('.qlist li').forEach((li) => {
       const open = () => {
         const a = day.answers[+li.dataset.i];
@@ -837,6 +981,7 @@
       li.onclick = open;
       li.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
     });
+    if (c.archive) return;
     const tick = () => {
       const now = new Date();
       now.setDate(now.getDate() + devOffset);
@@ -904,6 +1049,7 @@
         <span>Sa</span><span>Casino-Samstag</span>
         <span>So</span><span>Boss-Sonntag mit verschachtelter Boss-Frage</span>
       </div>
+      <p><b>Archiv 📅:</b> Im Kalender lassen sich alle vergangenen Tage nachspielen. Das ist Übung: Archivrunden zählen nicht für Rang, Streak und Statistik.</p>
       <p>Neue Fragen um Mitternacht (lokale Zeit). Dein Spielstand bleibt in diesem Browser, ohne Anmeldung und ohne Server.</p>`);
   }
 
@@ -957,6 +1103,8 @@
   }
 
   $('#btn-help').onclick = openHelp;
+  $('#btn-cal').onclick = () => { Sound.click(); openCalendar(); };
+  $('.logo').onclick = goHome;
   $('#btn-stats').onclick = openStats;
   $('#btn-settings').onclick = openSettings;
 
@@ -1013,12 +1161,12 @@
       if (a === 'prev') devOffset--;
       if (a === 'next') devOffset++;
       if (a === 'reset') delete S.days[keyOf(todayParts())];
-      if (a === 'wipe') { Object.keys(S.days).forEach((k) => delete S.days[k]); }
+      if (a === 'wipe') { S.days = {}; S.arch = {}; }
       activeKey = null; draftFor = null;
       save(); draw(); render();
     });
     draw();
-    window.oddle = { S, ctx, daySet, score, posToVal, valToPos, render, QS };
+    window.oddle = { S, ctx, daySet, score, posToVal, valToPos, render, QS, openDay, openCalendar, goHome };
   }
 
   render();
